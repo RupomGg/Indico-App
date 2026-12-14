@@ -46,6 +46,14 @@ const envSchema = z.object({
     .optional(),
   STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
   STORAGE_LOCAL_PATH: z.string().default("./storage"),
+  // Document store (mainnet-launch A5). Required with STORAGE_DRIVER=s3; production requires s3,
+  // because a host's local disk is wiped on every deploy. The key needs only s3:PutObject and
+  // s3:GetObject on this bucket. S3_ENDPOINT only for an S3-compatible store other than AWS.
+  S3_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, "Invalid S3 bucket name").optional(),
+  S3_REGION: z.string().regex(/^[a-z0-9-]+$/, "Invalid S3 region").optional(),
+  S3_ACCESS_KEY_ID: z.string().min(1).optional(),
+  S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  S3_ENDPOINT: z.string().url().optional(),
   DOCUMENT_ENCRYPTION_KEY: z.string().min(32).optional(),
   // Gas only. Must hold no role on the ledger: it calls only the permissionless `sweep` (D-70)
   // and `liquidate` (D-07). Never grant it ADMIN_ROLE.
@@ -100,6 +108,16 @@ const envSchema = z.object({
         path: ["PUBLIC_API_URL"],
         message: "PUBLIC_API_URL is required with NODE_ENV=production and must start with https://",
       });
+    }
+    if (production && v.STORAGE_DRIVER !== "s3") {
+      ctx.addIssue({ code: "custom", path: ["STORAGE_DRIVER"], message: "STORAGE_DRIVER must be s3 with NODE_ENV=production" });
+    }
+    if (v.STORAGE_DRIVER === "s3") {
+      for (const key of ["S3_BUCKET", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] as const) {
+        if (v[key] === undefined) {
+          ctx.addIssue({ code: "custom", path: [key], message: `${key} is required with STORAGE_DRIVER=s3` });
+        }
+      }
     }
     if (v.EMAIL_DRIVER === "resend") {
       for (const key of ["RESEND_API_KEY", "EMAIL_FROM"] as const) {

@@ -3771,6 +3771,45 @@ build. No Rust toolchain on this machine, so the build itself is proven on CI on
   minutes); later runs use the cache.
 Commit: ci: build Aderyn v0.6.8 from its checksum-verified source and cache it, since the release binaries were removed (mainnet launch A6)
 
+### C-101 · Mainnet launch A5 · Documents stored on S3 · 2026-12-14
+Type: fix and feature (backend)
+Decisions: owner's choice, 2026-12-14: AWS S3 (the client bought AWS), not Cloudflare R2
+Root cause: documents and signed merchant agreements lived only on the server's disk, which Render
+wipes on every deploy. `STORAGE_DRIVER=s3` was accepted by the settings but nothing implemented it,
+so setting it would still have written to that disk.
+- G10 for C-100 (A6): CI run #152 on `a3c8fef` green, step 7b included.
+Files:
+- New: `backend/src/lib/s3.ts`: `signV4` (AWS Signature Version 4, no query string) and
+  `createS3Client` (PUT and GET of one object; virtual-hosted URLs on AWS, path-style with
+  `S3_ENDPOINT` for an S3-compatible store; each path segment RFC 3986 encoded; the body's SHA-256
+  signed; a 404 read is `null`; any other failure throws with the status only, never a key). No new
+  dependency.
+- Changed: `backend/src/lib/storage.ts`: `BlobStore` (`put`, `get`), `localBlobStore` (a missing
+  file is `null`, other errors thrown), chosen from the settings; `StorageService.store`. Encryption
+  unchanged and done before the write, so the store only ever holds ciphertext. The unused `init`
+  and `basePath` removed.
+- Changed: `backend/src/config/env.ts`: `S3_BUCKET` (S3 naming rules), `S3_REGION`,
+  `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, all required with `STORAGE_DRIVER=s3`; optional
+  `S3_ENDPOINT`. Production requires `STORAGE_DRIVER=s3`.
+- Changed: `backend/.env.example`: the settings and the production rule.
+- New: `backend/test/unit/s3.test.ts` (14): the signer against AWS's published GET Object example;
+  request URL, method, body, date, body hash and signature shape; a different body signs
+  differently; 404 read is null; 403, 500, 503 throw without the secret; path-style endpoint;
+  segment encoding; the service stores ciphertext only and reads it back; a missing document is a
+  404; a store failure is not turned into a 404; the local store's nested write and missing read.
+- Changed: `backend/test/unit/env.test.ts`: the A5 settings table (production config gains S3).
+Gate (backend):
+- G1 pass: 828 passed, 0 failed (786 before), three runs alike.
+- G2 pass: `tsc --noEmit` exit 0.
+- G9 pass: 14 of 14 caught, sources restored byte-identical: wrong signing scope; key derivation
+  without "AWS4"; headers unsorted; body not hashed; any error read as missing; failed write
+  ignored; reserved characters not encoded; Host header sent; missing document not a 404;
+  plaintext stored; local missing file throws; production allows local; secret not required;
+  bucket name one character too long.
+- Not done here: a live write to the real bucket, after the bucket and its key exist.
+- G10 pending: owner pushes.
+Commit: fix: documents and signed agreements are stored on S3, signed with SigV4 and no new dependency; production refuses local storage (mainnet launch A5)
+
 ---
 
 ## Open items

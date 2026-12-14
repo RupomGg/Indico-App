@@ -3,6 +3,45 @@ import path from "path";
 import { env } from "../config/env.js";
 import { encryptAes256Gcm, decryptAes256Gcm, generateSecureToken } from "./crypto.js";
 import { BadRequestError, NotFoundError, PayloadTooLargeError } from "./errors.js";
+import { createS3Client } from "./s3.js";
+
+/** Where encrypted documents live: the local disk (development) or S3 (A5; required in production). */
+export interface BlobStore {
+  put(key: string, bytes: Uint8Array): Promise<void>;
+  /** The stored bytes, or null when nothing is stored at that key. */
+  get(key: string): Promise<Buffer | null>;
+}
+
+export function localBlobStore(root: string): BlobStore {
+  return {
+    async put(key, bytes) {
+      const fullPath = path.join(root, key);
+      await fs.promises.mkdir(path.dirname(fullPath), { recursive: true });
+      await fs.promises.writeFile(fullPath, bytes);
+    },
+    async get(key) {
+      try {
+        return await fs.promises.readFile(path.join(root, key));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw e;
+      }
+    },
+  };
+}
+
+function storeFromEnv(): BlobStore {
+  if (env.STORAGE_DRIVER === "s3") {
+    return createS3Client({
+      bucket: env.S3_BUCKET!,
+      region: env.S3_REGION!,
+      accessKeyId: env.S3_ACCESS_KEY_ID!,
+      secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
+      endpoint: env.S3_ENDPOINT,
+    });
+  }
+  return localBlobStore(path.resolve(process.cwd(), env.STORAGE_LOCAL_PATH));
+}
 
 export interface UploadSession {
   uploadId: string;
@@ -26,16 +65,8 @@ const UPLOAD_TTL_MS = 15 * 60 * 1000;
 export const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // 20 MB (PRD §4.2 A-01)
 
 export class StorageService {
-  private static basePath = path.resolve(process.cwd(), env.STORAGE_LOCAL_PATH);
-
-  /**
-   * Initializes base storage directory structure.
-   */
-  static init(): void {
-    if (!fs.existsSync(this.basePath)) {
-      fs.mkdirSync(this.basePath, { recursive: true });
-    }
-  }
+  /** Replaceable in tests. */
+  static store: BlobStore = storeFromEnv();
 
   /**
    * Allocates a presigned upload session (PRD §4.2 A-02).
@@ -153,29 +184,27 @@ export class StorageService {
   }
 
   /**
-   * Encrypts `rawBytes` with AES-256-GCM and writes them at `relativeKey` under the storage root.
+   * Encrypts `rawBytes` with AES-256-GCM and stores them at `relativeKey`.
    */
   static async saveEncryptedAt(relativeKey: string, rawBytes: Buffer): Promise<Buffer> {
-    const fullPath = path.join(this.basePath, relativeKey);
-    await fs.promises.mkdir(path.dirname(fullPath), { recursive: true });
     const encryptedBytes = encryptAes256Gcm(rawBytes, env.DOCUMENT_ENCRYPTION_KEY);
-    await fs.promises.writeFile(fullPath, encryptedBytes);
+    await this.store.put(relativeKey, encryptedBytes);
     return encryptedBytes;
   }
 
   /**
-   * Reads raw ciphertext from storage.
+   * Reads raw ciphertext from the store.
    */
   static async readRawCiphertext(storageKey: string): Promise<Buffer> {
-    const fullPath = path.join(this.basePath, storageKey);
-    if (!fs.existsSync(fullPath)) {
+    const bytes = await this.store.get(storageKey);
+    if (!bytes) {
       throw new NotFoundError("Document storage file not found");
     }
-    return fs.promises.readFile(fullPath);
+    return bytes;
   }
 
   /**
-   * Reads encrypted file from disk and decrypts it into plaintext buffer.
+   * Reads the encrypted file and decrypts it into plaintext buffer.
    */
   static async readDecryptedFile(storageKey: string): Promise<Buffer> {
     const ciphertext = await this.readRawCiphertext(storageKey);

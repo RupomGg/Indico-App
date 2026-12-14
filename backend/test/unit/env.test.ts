@@ -84,6 +84,11 @@ const prod = {
   RESEND_API_KEY: "re_test",
   EMAIL_FROM: "Indico <no-reply@example.com>",
   PUBLIC_API_URL: "https://api.example.com",
+  STORAGE_DRIVER: "s3",
+  S3_BUCKET: "indico-documents",
+  S3_REGION: "us-east-2",
+  S3_ACCESS_KEY_ID: "AKIDEXAMPLE",
+  S3_SECRET_ACCESS_KEY: "secret",
 };
 
 describe("Network settings (A2)", () => {
@@ -232,5 +237,78 @@ describe("Email settings (A4)", () => {
 
   it.each(["smtp", "", "LOG"])("EMAIL_DRIVER=%s is refused", (driver) => {
     expect(() => parseEnv({ ...base, EMAIL_DRIVER: driver })).toThrow("EMAIL_DRIVER");
+  });
+});
+
+/**
+ * Document store settings (A5):
+ * | Setting              | development / test                   | production                 |
+ * |----------------------|--------------------------------------|----------------------------|
+ * | STORAGE_DRIVER       | absent: local; local or s3           | must be s3                 |
+ * | S3_BUCKET            | required with s3; S3 naming rules    | required                   |
+ * | S3_REGION            | required with s3; lowercase, dashes  | required                   |
+ * | S3_ACCESS_KEY_ID     | required with s3                     | required                   |
+ * | S3_SECRET_ACCESS_KEY | required with s3                     | required                   |
+ * | S3_ENDPOINT          | optional URL (S3-compatible store)   | optional                   |
+ */
+describe("Document store settings (A5)", () => {
+  it("development defaults to the local disk", () => {
+    expect(parseEnv(base).STORAGE_DRIVER).toBe("local");
+  });
+
+  it("production accepts s3 with its four settings", () => {
+    const env = parseEnv(prod);
+    expect(env.STORAGE_DRIVER).toBe("s3");
+    expect(env.S3_BUCKET).toBe("indico-documents");
+    expect(env.S3_ENDPOINT).toBeUndefined();
+  });
+
+  it.each([
+    ["STORAGE_DRIVER", "local", "STORAGE_DRIVER must be s3"],
+    ["STORAGE_DRIVER", undefined, "STORAGE_DRIVER must be s3"],
+    ["S3_BUCKET", undefined, "S3_BUCKET is required"],
+    ["S3_REGION", undefined, "S3_REGION is required"],
+    ["S3_ACCESS_KEY_ID", undefined, "S3_ACCESS_KEY_ID is required"],
+    ["S3_SECRET_ACCESS_KEY", undefined, "S3_SECRET_ACCESS_KEY is required"],
+  ])("production with %s=%s is refused", (key, value, message) => {
+    const vars: Record<string, string | undefined> = { ...prod, [key]: value };
+    if (value === undefined) delete vars[key];
+    expect(() => parseEnv(vars)).toThrow(message);
+  });
+
+  it.each(["S3_BUCKET", "S3_REGION", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"])(
+    "the s3 driver needs %s in development too",
+    (key) => {
+      const vars: Record<string, string | undefined> = {
+        ...base,
+        STORAGE_DRIVER: "s3",
+        S3_BUCKET: "b-1",
+        S3_REGION: "us-east-2",
+        S3_ACCESS_KEY_ID: "id",
+        S3_SECRET_ACCESS_KEY: "secret",
+      };
+      delete vars[key];
+      expect(() => parseEnv(vars)).toThrow(`${key} is required with STORAGE_DRIVER=s3`);
+    }
+  );
+
+  it.each(["Indico", "a", "-bucket", "bucket-", "bu_cket", "b".repeat(64)])("bucket name %s is refused", (name) => {
+    expect(() => parseEnv({ ...prod, S3_BUCKET: name })).toThrow("Invalid S3 bucket name");
+  });
+
+  it.each(["abc", "my.bucket-1", "b".repeat(63)])("bucket name %s is accepted", (name) => {
+    expect(parseEnv({ ...prod, S3_BUCKET: name }).S3_BUCKET).toBe(name);
+  });
+
+  it.each(["US-EAST-2", "us east 2", ""])("region %s is refused", (region) => {
+    expect(() => parseEnv({ ...prod, S3_REGION: region })).toThrow("S3_REGION");
+  });
+
+  it.each(["", "not a url"])("endpoint %s is refused", (endpoint) => {
+    expect(() => parseEnv({ ...prod, S3_ENDPOINT: endpoint })).toThrow("S3_ENDPOINT");
+  });
+
+  it.each(["ftp", "S3", ""])("STORAGE_DRIVER=%s is refused", (driver) => {
+    expect(() => parseEnv({ ...base, STORAGE_DRIVER: driver })).toThrow("STORAGE_DRIVER");
   });
 });
