@@ -82,12 +82,27 @@ jobs:
       # the official Linux release, pinned and checked against its published SHA-256. The full
       # report goes to the job summary. Aderyn always exits 0, so the step fails by itself on
       # any high-severity finding; low ones are triaged in writing (DECISION.md).
+      # Cyfrin removed the prebuilt v0.6.8 binaries from the release; only its source archive is left.
+      # Aderyn is built from that archive (checksum below, published as source.tar.gz.sha256) with its
+      # own pinned toolchain and Cargo.lock, and the binary is cached by that checksum.
+      - name: 7a. cache aderyn v0.6.8 built from source
+        uses: actions/cache@v5
+        with:
+          path: ~/aderyn-bin
+          key: aderyn-0.6.8-src-2d4afdb52bae30f8-ubuntu-24.04
+
       - name: 7b. aderyn on src/, pinned v0.6.8, fails on a high-severity finding
         run: |
-          curl -sSfL -o aderyn.tar.xz https://github.com/Cyfrin/aderyn/releases/download/aderyn-v0.6.8/aderyn-x86_64-unknown-linux-gnu.tar.xz
-          echo "ffd6ca658962e211a3ac821c646f69c8e14bf1b1001cbfe091bcd4535a691e46  aderyn.tar.xz" | sha256sum -c -
-          mkdir aderyn-bin && tar -xJf aderyn.tar.xz -C aderyn-bin
-          bin=$(find aderyn-bin -type f -name aderyn | head -1)
+          bin="$HOME/aderyn-bin/aderyn"
+          if [ ! -x "$bin" ]; then
+            curl -sSfL -o aderyn-src.tar.gz https://github.com/Cyfrin/aderyn/releases/download/aderyn-v0.6.8/source.tar.gz
+            echo "2d4afdb52bae30f8488e5d9470a281d284c0b286455b61b474e6c2e7dafe343a  aderyn-src.tar.gz" | sha256sum -c -
+            mkdir aderyn-src && tar -xzf aderyn-src.tar.gz -C aderyn-src --strip-components=1
+            (cd aderyn-src && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal \
+              && cargo build --release --locked -p aderyn)
+            mkdir -p "$HOME/aderyn-bin" && cp aderyn-src/target/release/aderyn "$bin"
+          fi
+          "$bin" --version
           "$bin" . --src src --skip-update-check -o aderyn.md
           "$bin" . --src src --skip-update-check -o aderyn.json
           cat aderyn.md >> "$GITHUB_STEP_SUMMARY"

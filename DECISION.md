@@ -3745,6 +3745,32 @@ longer creates them, but rows already there stay), after setting `ADMIN_EMAIL` a
 and seeding a new admin.
 Commit: fix: admin from settings, production refuses testnet defaults and the example key, startup checks the chain, verification and reset emails with link pages (mainnet launch A1 to A4)
 
+### C-100 · Mainnet launch A6 · CI step 7b builds Aderyn from source · 2026-12-14
+Type: fix (CI; `src/` and `test/` unchanged)
+Decisions: owner approved, 2026-12-14; D-67 unchanged
+Root cause: CI had been red at step 7b since `4446684` (three commits on `main`, then `96f21ad`): the
+download of `aderyn-x86_64-unknown-linux-gnu.tar.xz` answers 404. Cyfrin removed the prebuilt binaries
+from the `aderyn-v0.6.8` release; its assets are now only the `.sha256` files, an installer script and
+`source.tar.gz`. Not a finding and not a code change: the analyser could no longer be installed.
+Files:
+- Changed: `.github/workflows/ci.yml`:
+  - New step 7a: `actions/cache@v5` (Node 24, as O-012) on `~/aderyn-bin`, keyed by the version, the
+    source checksum and the runner image.
+  - Step 7b: when the cache is empty, downloads `source.tar.gz` from the same release, checks it
+    against SHA-256 `2d4afdb52bae30f8488e5d9470a281d284c0b286455b61b474e6c2e7dafe343a` (the value in
+    the release's own `source.tar.gz.sha256`, and the same on two downloads), installs the toolchain
+    pinned in its `rust-toolchain.toml` (`nightly-2025-09-20`), builds with
+    `cargo build --release --locked -p aderyn` (dependencies exactly as in its `Cargo.lock`) and caches
+    the binary. Then prints `--version`. The analysis, the report and the D-67 allowlist check are
+    unchanged.
+Checks: the YAML parses; the step's script passes `bash -n`; the toolchain line read from the real
+archive gives `nightly-2025-09-20`; the archive's only submodules are test fixtures, not needed to
+build. No Rust toolchain on this machine, so the build itself is proven on CI only.
+- G10 pending: owner pushes. Pass condition: step 7b builds Aderyn, reports the same 1 high (the D-67
+  `deposit` lines, allowlisted) and 5 lows as before, and the run is green. The first run builds (several
+  minutes); later runs use the cache.
+Commit: ci: build Aderyn v0.6.8 from its checksum-verified source and cache it, since the release binaries were removed (mainnet launch A6)
+
 ---
 
 ## Open items
