@@ -12,6 +12,7 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { baseSepolia, base } from "viem/chains";
 import { env } from "../config/env.js";
+import { BASE_MAINNET, assertRpcChains, rpcHost, rpcUrlsFor } from "./network.js";
 
 // Minimal ABI containing all client-touching external functions and custom errors
 export const INDICO_LEDGER_ABI = parseAbi([
@@ -131,16 +132,33 @@ export const ERC20_ABI = parseAbi([
   "function balanceOf(address account) external view returns (uint256)",
 ]);
 
-const chain = env.CHAIN_ID === 8453 ? base : baseSepolia;
+const chain = env.CHAIN_ID === BASE_MAINNET ? base : baseSepolia;
+
+/** The configured RPC, then that chain's public RPCs only: mainnet never falls back to testnet (A2). */
+export const RPC_URLS = rpcUrlsFor(env.CHAIN_ID, env.RPC_URL);
 
 export const publicClient = createPublicClient({
   chain,
-  transport: fallback([
-    http(env.RPC_URL),
-    http("https://sepolia.base.org"),
-    http("https://base-sepolia-rpc.publicnode.com"),
-  ]),
+  transport: fallback(RPC_URLS.map((url) => http(url))),
 });
+
+let networkCheck: Promise<void> | undefined;
+
+/**
+ * Checks once per process that every RPC is on CHAIN_ID, before the server or the worker starts
+ * (A2). Logs hosts only, never a URL, which can carry an API key.
+ */
+export function verifyNetwork(): Promise<void> {
+  networkCheck ??= assertRpcChains(RPC_URLS, env.CHAIN_ID, (url) =>
+    createPublicClient({ transport: http(url, { retryCount: 1, timeout: 10_000 }) }).getChainId()
+  ).then(({ unreachable }) => {
+    console.log(
+      `⛓️  Chain ${env.CHAIN_ID} via ${RPC_URLS.map(rpcHost).join(", ")}` +
+        (unreachable.length ? ` (not answering now: ${unreachable.join(", ")})` : "")
+    );
+  });
+  return networkCheck;
+}
 
 export const keeperAccount = env.KEEPER_PRIVATE_KEY
   ? privateKeyToAccount(env.KEEPER_PRIVATE_KEY as Hex)

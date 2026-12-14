@@ -1,11 +1,13 @@
 import { buildApp } from "./app.js";
 import { env } from "./config/env.js";
 import { runIndexerLoop } from "./worker.js";
+import { verifyNetwork } from "./lib/viem.js";
 
 async function main() {
   const app = buildApp();
 
   try {
+    await verifyNetwork();
     const address = await app.listen({
       port: env.PORT,
       host: env.HOST,

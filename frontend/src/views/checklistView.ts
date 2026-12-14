@@ -23,6 +23,16 @@ export interface FeatureCheckItem {
 export class ChecklistView {
   private static container: HTMLElement;
   private static items: FeatureCheckItem[] = [];
+  // Typed by the tester; never a constant in the code (mainnet-launch A1).
+  private static adminEmail = "";
+  private static adminPassword = "";
+
+  private static adminLogin() {
+    if (!this.adminEmail || !this.adminPassword) {
+      throw new Error("Enter the admin email and password above the results first.");
+    }
+    return ApiClient.adminLogin(this.adminEmail, this.adminPassword);
+  }
 
   static async render(target: HTMLElement) {
     this.container = target;
@@ -265,7 +275,7 @@ export class ChecklistView {
         prdRef: "docs/feature-list.md §2 'Shared pool: Holds USDC and nothing else'",
         status: "idle",
         verifyFn: async () => {
-          await ApiClient.adminLogin("admin@indico.example", "IndicoAdmin2026!");
+          await ChecklistView.adminLogin();
           const pool = await ApiClient.adminGetPool();
           return {
             currency: "USDC",
@@ -284,7 +294,7 @@ export class ChecklistView {
         prdRef: "docs/feature-list.md §3 'Separate secure admin login' (PRD §4.7 AD-01)",
         status: "idle",
         verifyFn: async () => {
-          const res = await ApiClient.adminLogin("admin@indico.example", "IndicoAdmin2026!");
+          const res = await ChecklistView.adminLogin();
           return res;
         },
       },
@@ -296,7 +306,7 @@ export class ChecklistView {
         prdRef: "docs/feature-list.md §3 'See everyone registered, see user balance, assets, loans' (PRD §4.7 AD-02, AD-03)",
         status: "idle",
         verifyFn: async () => {
-          await ApiClient.adminLogin("admin@indico.example", "IndicoAdmin2026!");
+          await ChecklistView.adminLogin();
           const usersRes = await ApiClient.adminListUsers();
           return usersRes;
         },
@@ -341,7 +351,7 @@ export class ChecklistView {
         prdRef: "docs/feature-list.md §3 'Pool at a glance: deposited, lent out, available' (PRD §4.7 AD-13, AD-22)",
         status: "idle",
         verifyFn: async () => {
-          await ApiClient.adminLogin("admin@indico.example", "IndicoAdmin2026!");
+          await ChecklistView.adminLogin();
           const [pool, safe] = await Promise.all([
             ApiClient.adminGetPool(),
             ApiClient.adminGetSafeStatus(),
@@ -357,7 +367,7 @@ export class ChecklistView {
         prdRef: "docs/feature-list.md §3 'Complete action log, Export to spreadsheet' (PRD §4.7 AD-16)",
         status: "idle",
         verifyFn: async () => {
-          await ApiClient.adminLogin("admin@indico.example", "IndicoAdmin2026!");
+          await ChecklistView.adminLogin();
           const logsRes = await ApiClient.adminGetAuditLogs({ limit: 10 });
           return logsRes;
         },
@@ -398,7 +408,9 @@ export class ChecklistView {
             </p>
           </div>
 
-          <div style="display: flex; gap: 12px;">
+          <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+            <input type="email" id="checklist-admin-email" class="form-input" placeholder="Admin email" autocomplete="username" />
+            <input type="password" id="checklist-admin-password" class="form-input" placeholder="Admin password" autocomplete="current-password" />
             <button id="btn-run-all-tests" class="btn btn-primary">
               ▶ Run All Feature Verifications
             </button>
@@ -500,6 +512,16 @@ export class ChecklistView {
     `;
 
     // Event listeners
+    const emailInput = document.getElementById("checklist-admin-email") as HTMLInputElement | null;
+    const passwordInput = document.getElementById("checklist-admin-password") as HTMLInputElement | null;
+    if (emailInput) {
+      emailInput.value = this.adminEmail;
+      emailInput.addEventListener("input", () => (this.adminEmail = emailInput.value.trim()));
+    }
+    if (passwordInput) {
+      passwordInput.value = this.adminPassword;
+      passwordInput.addEventListener("input", () => (this.adminPassword = passwordInput.value));
+    }
     document.getElementById("btn-run-all-tests")?.addEventListener("click", () => this.runAllTests());
     document.getElementById("btn-reset-tests")?.addEventListener("click", () => {
       this.initChecklistItems();

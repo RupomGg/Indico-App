@@ -10,12 +10,45 @@ import {
   ConflictError,
   UnauthorizedError,
 } from "../../lib/errors.js";
+import { env } from "../../config/env.js";
+import { sendEmail, linkEmail, type EmailMessage } from "../../lib/email.js";
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 
+/** The same answer whether or not the email is registered, so it never reveals an account. */
+export const RESEND_VERIFICATION_MESSAGE =
+  "If that email is registered and not yet verified, a new verification link has been sent.";
+
 export class AuthService {
+  /** Replaced in tests; production sends through `lib/email.ts`. */
+  static sendEmail: (message: EmailMessage) => Promise<void> = sendEmail;
+
+  /**
+   * Sends one email. A failure is logged, never thrown: the account change already happened, and
+   * the user can ask again (resend verification, or request a new reset). The link is not logged.
+   */
+  private static async deliver(message: EmailMessage): Promise<boolean> {
+    try {
+      await AuthService.sendEmail(message);
+      return true;
+    } catch (err: any) {
+      console.error(`❌ [email] Not sent (${message.subject}): ${err?.message || err}`);
+      return false;
+    }
+  }
+
+  private static verificationEmail(email: string, rawToken: string): EmailMessage {
+    return linkEmail(
+      email,
+      "Verify your email",
+      "Welcome. Open this link to verify your email address:",
+      `${env.PUBLIC_API_URL}/auth/verify-email/${rawToken}`,
+      "The link is valid for 24 hours. If you did not create an account, ignore this email."
+    );
+  }
+
   /**
    * Registers a new user account (PRD §4.1 U-01).
    */
@@ -43,13 +76,35 @@ export class AuthService {
       },
     });
 
+    await AuthService.deliver(AuthService.verificationEmail(user.email, rawVerificationToken));
+
     return {
       userId: user.id,
       email: user.email,
-      message: "Registration successful. Please verify your email.",
+      message: "Registration successful. Check your email for the verification link.",
       verificationToken:
         process.env["NODE_ENV"] !== "production" ? rawVerificationToken : undefined,
     };
+  }
+
+  /**
+   * Sends a fresh verification link to a registered, unverified email (A4). The previous link stops
+   * working. The answer is the same in every case, so it never reveals whether an email is registered.
+   */
+  static async resendVerification(email: string) {
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (user && !user.isEmailVerified) {
+      const rawToken = generateSecureToken();
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          emailVerifyToken: hashToken(rawToken),
+          emailVerifyExpiresAt: new Date(Date.now() + VERIFY_TOKEN_TTL_MS),
+        },
+      });
+      await AuthService.deliver(AuthService.verificationEmail(user.email, rawToken));
+    }
+    return { message: RESEND_VERIFICATION_MESSAGE };
   }
 
   /**
@@ -198,6 +253,16 @@ export class AuthService {
         passwordResetExpiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS),
       },
     });
+
+    await AuthService.deliver(
+      linkEmail(
+        user.email,
+        "Reset your password",
+        "Open this link to choose a new password:",
+        `${env.PUBLIC_API_URL}/auth/reset-password/${rawResetToken}`,
+        "The link is valid for 1 hour. If you did not ask for this, ignore this email; your password has not changed."
+      )
+    );
 
     return {
       message: "If that email exists, a password reset token has been issued.",

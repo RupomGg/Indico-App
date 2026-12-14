@@ -37,6 +37,9 @@ export function resolveRouteUrl(
  * 4. Zero stack traces or file system paths leaked.
  * 5. Structured 4xx responses follow { success: false, error: { code, message } }.
  */
+/** The GET pages opened from an email link (A4): the only API routes that answer HTML. */
+export const HTML_PAGE_ROUTE = /^(\/api\/v1)?\/auth\/(verify-email|reset-password)\/[^/]+$/;
+
 export function assertNo500AndNoLeaks(
   response: { statusCode: number; body: string; headers: Record<string, any> },
   context: { method: string; url: string; payloadSummary?: string }
@@ -83,8 +86,12 @@ export function assertNo500AndNoLeaks(
     try {
       parsed = JSON.parse(rawBody);
     } catch {
-      // Non-JSON responses are only permissible for documentation assets (e.g. /docs)
-      if (!context.url.startsWith("/docs")) {
+      // Non-JSON responses are only permissible for documentation assets (e.g. /docs) and the two
+      // pages opened from an email link (A4), which must answer as HTML
+      const contentType = String(response.headers["content-type"] ?? "");
+      const isEmailLinkPage =
+        HTML_PAGE_ROUTE.test(context.url.split("?")[0] ?? "") && contentType.startsWith("text/html");
+      if (!context.url.startsWith("/docs") && !isEmailLinkPage) {
         throw new Error(
           `FORMAT VIOLATION: Route [${context.method}] ${context.url} returned non-JSON body.\n` +
           `Response Body: ${rawBody}`

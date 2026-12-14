@@ -3674,6 +3674,77 @@ Gate (logs in `docs/gate-logs/C-098/`):
   the fix; an existing value of 10 there overrides the new default and must be changed or removed.
 Commit: fix: indexer reads 200 blocks per log query by default, so it keeps up with 0.2-second Base blocks (C-093 corrected)
 
+### C-099 · Mainnet launch A1 to A4 · Admin from settings, network and key checks, email · 2026-12-14
+Type: fix and feature (backend, test frontend)
+Decisions: none new; D-38, C-086, C-098 applied
+Root causes:
+- A1: `prisma/seed.ts` created two admin accounts with one fixed password, printed it, and the test
+  frontend logged in with it; the repository is public, so any server seeded this way had a known
+  admin login.
+- A2: every network setting had a testnet default (the retired ledger `0x422D...` included), and the
+  RPC fallbacks were Sepolia whatever `CHAIN_ID` said, so a mainnet server missing one variable would
+  quietly read testnet. The worker logged the full RPC URL, API key included.
+- A3: `DOCUMENT_ENCRYPTION_KEY` defaulted to the example key printed in the repository.
+- A4: no email was ever sent, so with `NODE_ENV=production` nobody could verify an account or reset
+  a password.
+Files:
+- New: `backend/src/lib/seedAdmin.ts`: `seedAdmin` creates the one admin named by `ADMIN_EMAIL` and
+  `ADMIN_PASSWORD` (new-password rule), nothing if either is missing, never twice, never prints the
+  password; `assertMockDataAllowed` refuses `SEED_MOCK_DATA=true` with `NODE_ENV=production`.
+- Changed: `backend/prisma/seed.ts`: uses both; the fixed accounts and password are gone.
+- Changed: `frontend/src/views/checklistView.ts` (local test tool): admin email and password typed
+  into two fields, never a constant.
+- New: `backend/src/lib/network.ts`: chains 8453 and 84532, Circle's USDC per chain, RPC fallbacks
+  per chain (mainnet never falls back to Sepolia), `rpcHost` (logs never show a URL),
+  `assertRpcChains` (any RPC on another chain stops startup; at least one must answer).
+- Changed: `backend/src/config/env.ts`: with `NODE_ENV=production`, `RPC_URL`, `CHAIN_ID`,
+  `INDICO_LEDGER_ADDRESS`, `USDC_ADDRESS` and `DOCUMENT_ENCRYPTION_KEY` are required; the key must be
+  64 hex characters and not the example key; `CHAIN_ID` must be 8453 or 84532; `USDC_ADDRESS` must be
+  Circle's for the chain; chain 8453 has no ledger default. Outside production the defaults stay, the
+  ledger default now the current Sepolia ledger `0xBB19...90D3` and the RPC and USDC defaults chosen
+  by chain. Email settings: `EMAIL_DRIVER` (`log` or `resend`; production requires `resend`),
+  `RESEND_API_KEY` and `EMAIL_FROM` (required with `resend`), `PUBLIC_API_URL` (production requires
+  https; default `http://localhost:PORT`).
+- Changed: `backend/src/lib/viem.ts`: fallbacks from `rpcUrlsFor`; `verifyNetwork()`, checked once
+  per process. `backend/src/index.ts` and `backend/src/worker.ts` run it before starting; the worker
+  no longer logs the RPC URL and exits if the check fails when run on its own.
+- New: `backend/src/lib/email.ts`: `createEmailSender` (`log`, or one POST to Resend's API with no
+  new dependency), `linkEmail`, `escapeHtml`.
+- Changed: `backend/src/modules/auth/auth.service.ts`: registration emails a verification link,
+  a reset request emails a reset link, both under `PUBLIC_API_URL`; new `resendVerification` (fresh
+  link, same answer for any email). A failed send is logged without the link and never undoes the
+  account change. Tokens are still returned in the response only outside production.
+- New: `backend/src/modules/auth/auth.pages.ts`: the verified, link-not-valid and reset-form pages;
+  the token is never written into a page; `no-store`, `no-referrer`, a strict CSP.
+- Changed: `backend/src/modules/auth/auth.routes.ts`: `GET /auth/verify-email/:token` (HTML page,
+  400 page for an unknown or expired token), `GET /auth/reset-password/:token` (HTML form posting to
+  the existing `POST /auth/reset-password/confirm`), `POST /auth/resend-verification`. Token at most
+  256 characters. The app needs no change.
+- Changed: `backend/src/lib/routeCrawler.ts`: the no-500 sweep accepts HTML only from those two
+  page routes, and only as `text/html`.
+- Changed: `backend/.env.example`: the new settings and the production rules.
+- New tests: `seedAdmin.test.ts` (18), `network.test.ts` (12), `email.test.ts` (33); `env.test.ts`
+  gains the A2, A3 and A4 partition tables (37).
+Gate (backend):
+- G1 pass: 785 passed, 0 failed (685 before), three runs alike.
+- G2 pass: `tsc --noEmit` exit 0 for the backend, the test frontend and `prisma/seed.ts`.
+- G5 pass: the adversarial sweep covers the three new routes, no 500.
+- G9 pass: 19 of 19 caught, sources restored byte-identical: seed skip check removed; weak password
+  accepted; existing admin not checked; mock data allowed in production; production requirements
+  off; example key accepted; key length 63 to 64; USDC chain check off; mainnet falling back to
+  Sepolia; wrong chain ignored; RPC URL logged in full; no API key sent; registration sends nothing;
+  resend to verified users; send failure thrown; referrer sent; failed verification answering 200;
+  http link base in production; HTML allowed on any route. The last was missed on the first run; a
+  test of the sweep's format check now catches it.
+- Live: the chain check passed on the three Sepolia RPCs, and refused `CHAIN_ID=8453` with a Sepolia
+  RPC. The local `.env` and `.env.example` both load.
+- The old admin password: `git grep` finds it in no tracked file.
+- G10 pending: owner pushes, then Render redeploys.
+Still to do on testnet: delete the two old default admins from the Render database (the seed no
+longer creates them, but rows already there stay), after setting `ADMIN_EMAIL` and `ADMIN_PASSWORD`
+and seeding a new admin.
+Commit: fix: admin from settings, production refuses testnet defaults and the example key, startup checks the chain, verification and reset emails with link pages (mainnet launch A1 to A4)
+
 ---
 
 ## Open items

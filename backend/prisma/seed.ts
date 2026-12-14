@@ -1,6 +1,7 @@
 import process from "node:process";
 import { PrismaClient } from "@prisma/client";
 import { hashPassword } from "../src/lib/crypto.js";
+import { seedAdmin, assertMockDataAllowed } from "../src/lib/seedAdmin.js";
 
 const prisma = new PrismaClient();
 
@@ -36,27 +37,14 @@ async function main() {
     console.warn("⚠️ Warning installing audit log triggers:", err);
   }
 
-  // 2. Seed Default Admin Users
-  const adminEmails = ["admin@indico.example", "admin@indico.io"];
-  const passwordHash = await hashPassword("IndicoAdmin2026!");
+  // 2. The admin, from ADMIN_EMAIL and ADMIN_PASSWORD only (never from the code)
+  const admin = await seedAdmin(prisma, process.env);
+  if (admin.status === "skipped") console.log(`ℹ️  No admin created: ${admin.reason}`);
+  else if (admin.status === "exists") console.log(`✓ Admin already exists: ${admin.email}`);
+  else console.log(`✓ Admin created: ${admin.email}`);
 
-  for (const email of adminEmails) {
-    const existingAdmin = await prisma.adminUser.findUnique({ where: { email } });
-    if (!existingAdmin) {
-      await prisma.adminUser.create({
-        data: {
-          email,
-          passwordHash,
-          role: "ADMIN",
-        },
-      });
-      console.log(`✓ Admin created: ${email} (Password: IndicoAdmin2026!)`);
-    } else {
-      console.log(`✓ Admin already exists: ${email}`);
-    }
-  }
-
-  // 3. Optional Mock Data (Only seeded if SEED_MOCK_DATA="true")
+  // 3. Optional Mock Data (Only seeded if SEED_MOCK_DATA="true"; never in production)
+  assertMockDataAllowed(process.env);
   if (process.env.SEED_MOCK_DATA === "true") {
     console.log("🌱 Seeding optional mock user and merchant data...");
 

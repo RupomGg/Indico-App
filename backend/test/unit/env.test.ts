@@ -53,3 +53,184 @@ describe("Indexer timing settings", () => {
     expect(() => parseEnv({ ...base, [key]: value })).toThrow(key);
   });
 });
+
+/**
+ * Network settings and the encryption key (mainnet-launch A2, A3):
+ * | Setting                 | development / test                     | production                          |
+ * |-------------------------|----------------------------------------|-------------------------------------|
+ * | RPC_URL                 | absent: public RPC of the chain        | absent: refused                     |
+ * | CHAIN_ID                | absent: 84532; 8453, 84532 ok; else no | absent: refused; else as dev        |
+ * | INDICO_LEDGER_ADDRESS   | absent: current Sepolia ledger (84532) | absent: refused                     |
+ * |                         | absent on 8453: refused                |                                     |
+ * | USDC_ADDRESS            | absent: Circle's for the chain;        | absent: refused; else as dev        |
+ * |                         | other chain's or random: refused       |                                     |
+ * | DOCUMENT_ENCRYPTION_KEY | absent: example key; >= 32 chars       | absent, example (any case), 63, 65, |
+ * |                         |                                        | non-hex: refused; 64 hex: accepted  |
+ */
+const MAINNET_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const SEPOLIA_USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
+const LEDGER = "0x1111111111111111111111111111111111111111";
+const GOOD_KEY = "ab".repeat(32);
+const EXAMPLE_KEY = "0123456789abcdef".repeat(4);
+const prod = {
+  ...base,
+  NODE_ENV: "production",
+  RPC_URL: "https://base-mainnet.example.com/v2/secret",
+  CHAIN_ID: "8453",
+  INDICO_LEDGER_ADDRESS: LEDGER,
+  USDC_ADDRESS: MAINNET_USDC,
+  DOCUMENT_ENCRYPTION_KEY: GOOD_KEY,
+  EMAIL_DRIVER: "resend",
+  RESEND_API_KEY: "re_test",
+  EMAIL_FROM: "Indico <no-reply@example.com>",
+  PUBLIC_API_URL: "https://api.example.com",
+};
+
+describe("Network settings (A2)", () => {
+  it("outside production defaults to Base Sepolia, the current ledger and Circle's Sepolia USDC", () => {
+    const env = parseEnv(base);
+    expect(env.CHAIN_ID).toBe(84532);
+    expect(env.RPC_URL).toBe("https://sepolia.base.org");
+    expect(env.INDICO_LEDGER_ADDRESS).toBe("0xBB1925cf6E5D6C66255B1B13a0430E7643b990D3");
+    expect(env.USDC_ADDRESS).toBe(SEPOLIA_USDC);
+  });
+
+  it("the retired ledger is no longer a default", () => {
+    expect(parseEnv(base).INDICO_LEDGER_ADDRESS).not.toBe("0x422D36E2198863C5b2A6B8E2865fBf5196de96cF");
+  });
+
+  it("a complete mainnet production configuration is accepted as given", () => {
+    const env = parseEnv(prod);
+    expect(env.CHAIN_ID).toBe(8453);
+    expect(env.RPC_URL).toBe(prod.RPC_URL);
+    expect(env.INDICO_LEDGER_ADDRESS).toBe(LEDGER);
+    expect(env.USDC_ADDRESS).toBe(MAINNET_USDC);
+    expect(env.DOCUMENT_ENCRYPTION_KEY).toBe(GOOD_KEY);
+  });
+
+  it("a complete Sepolia production configuration is accepted", () => {
+    expect(parseEnv({ ...prod, CHAIN_ID: "84532", USDC_ADDRESS: SEPOLIA_USDC }).CHAIN_ID).toBe(84532);
+  });
+
+  it.each(["RPC_URL", "CHAIN_ID", "INDICO_LEDGER_ADDRESS", "USDC_ADDRESS", "DOCUMENT_ENCRYPTION_KEY"])(
+    "production without %s is refused",
+    (key) => {
+      const vars: Record<string, string | undefined> = { ...prod };
+      delete vars[key];
+      expect(() => parseEnv(vars)).toThrow(`${key} is required with NODE_ENV=production`);
+    }
+  );
+
+  it.each(["1", "8452", "11155111", "31337", "abc"])("CHAIN_ID=%s is refused", (chain) => {
+    expect(() => parseEnv({ ...base, CHAIN_ID: chain })).toThrow("CHAIN_ID");
+  });
+
+  it.each([
+    ["8453", SEPOLIA_USDC],
+    ["84532", MAINNET_USDC],
+    ["8453", LEDGER],
+  ])("chain %s with USDC %s is refused", (chain, usdc) => {
+    expect(() => parseEnv({ ...base, CHAIN_ID: chain, USDC_ADDRESS: usdc, INDICO_LEDGER_ADDRESS: LEDGER })).toThrow(
+      "USDC_ADDRESS must be Circle's USDC"
+    );
+  });
+
+  it("Circle's USDC is matched in any letter case", () => {
+    expect(parseEnv({ ...prod, USDC_ADDRESS: MAINNET_USDC.toLowerCase() }).USDC_ADDRESS).toBe(MAINNET_USDC.toLowerCase());
+  });
+
+  it("chain 8453 outside production still needs a ledger address and defaults to mainnet USDC and RPC", () => {
+    expect(() => parseEnv({ ...base, CHAIN_ID: "8453" })).toThrow("no mainnet default");
+    const env = parseEnv({ ...base, CHAIN_ID: "8453", INDICO_LEDGER_ADDRESS: LEDGER });
+    expect(env.USDC_ADDRESS).toBe(MAINNET_USDC);
+    expect(env.RPC_URL).toBe("https://mainnet.base.org");
+  });
+});
+
+describe("Document encryption key (A3)", () => {
+  it.each([
+    ["the example key", EXAMPLE_KEY, "public example key"],
+    ["the example key in capitals", EXAMPLE_KEY.toUpperCase(), "public example key"],
+    ["63 hex characters", GOOD_KEY.slice(1), "exactly 64 hex"],
+    ["65 hex characters", GOOD_KEY + "a", "exactly 64 hex"],
+    ["64 characters, not hex", "zz".repeat(32), "exactly 64 hex"],
+  ])("production refuses %s", (_name, key, message) => {
+    expect(() => parseEnv({ ...prod, DOCUMENT_ENCRYPTION_KEY: key })).toThrow(message);
+  });
+
+  it("production accepts 64 hex characters in either case", () => {
+    expect(parseEnv({ ...prod, DOCUMENT_ENCRYPTION_KEY: GOOD_KEY.toUpperCase() }).DOCUMENT_ENCRYPTION_KEY).toBe(
+      GOOD_KEY.toUpperCase()
+    );
+  });
+
+  it("development is unchanged: example key by default, any key of 32 or more characters", () => {
+    expect(parseEnv(base).DOCUMENT_ENCRYPTION_KEY).toBe(EXAMPLE_KEY);
+    expect(parseEnv({ ...base, DOCUMENT_ENCRYPTION_KEY: "x".repeat(32) }).DOCUMENT_ENCRYPTION_KEY).toBe("x".repeat(32));
+    expect(() => parseEnv({ ...base, DOCUMENT_ENCRYPTION_KEY: "x".repeat(31) })).toThrow("DOCUMENT_ENCRYPTION_KEY");
+  });
+
+  it("a refusal never prints the key", () => {
+    const secret = "cd".repeat(31) + "z1";
+    const error = (() => {
+      try {
+        parseEnv({ ...prod, DOCUMENT_ENCRYPTION_KEY: secret });
+      } catch (e) {
+        return e as Error;
+      }
+    })();
+    expect(error?.message).not.toContain(secret);
+  });
+});
+
+/**
+ * Email settings (A4):
+ * | Setting        | development / test                  | production                        |
+ * |----------------|-------------------------------------|-----------------------------------|
+ * | EMAIL_DRIVER   | absent: log; log or resend          | must be resend                    |
+ * | RESEND_API_KEY | required when the driver is resend  | required                          |
+ * | EMAIL_FROM     | required when the driver is resend  | required                          |
+ * | PUBLIC_API_URL | absent: http://localhost:PORT       | required, https only              |
+ * A trailing slash is dropped, so links never hold "//".
+ */
+describe("Email settings (A4)", () => {
+  it("development defaults to the log driver and a localhost link base", () => {
+    const env = parseEnv({ ...base, PORT: "4000" });
+    expect(env.EMAIL_DRIVER).toBe("log");
+    expect(env.PUBLIC_API_URL).toBe("http://localhost:4000");
+  });
+
+  it("drops a trailing slash from PUBLIC_API_URL", () => {
+    expect(parseEnv({ ...prod, PUBLIC_API_URL: "https://api.example.com//" }).PUBLIC_API_URL).toBe(
+      "https://api.example.com"
+    );
+  });
+
+  it.each([
+    ["EMAIL_DRIVER", "log", "EMAIL_DRIVER must be resend"],
+    ["EMAIL_DRIVER", undefined, "EMAIL_DRIVER must be resend"],
+    ["PUBLIC_API_URL", undefined, "PUBLIC_API_URL is required"],
+    ["PUBLIC_API_URL", "http://api.example.com", "must start with https://"],
+    ["RESEND_API_KEY", undefined, "RESEND_API_KEY is required"],
+    ["EMAIL_FROM", undefined, "EMAIL_FROM is required"],
+  ])("production with %s=%s is refused", (key, value, message) => {
+    const vars: Record<string, string | undefined> = { ...prod, [key]: value };
+    if (value === undefined) delete vars[key];
+    expect(() => parseEnv(vars)).toThrow(message);
+  });
+
+  it.each(["RESEND_API_KEY", "EMAIL_FROM"])("the resend driver needs %s in development too", (key) => {
+    const vars: Record<string, string | undefined> = {
+      ...base,
+      EMAIL_DRIVER: "resend",
+      RESEND_API_KEY: "re_test",
+      EMAIL_FROM: "a@b.com",
+    };
+    delete vars[key];
+    expect(() => parseEnv(vars)).toThrow(`${key} is required with EMAIL_DRIVER=resend`);
+  });
+
+  it.each(["smtp", "", "LOG"])("EMAIL_DRIVER=%s is refused", (driver) => {
+    expect(() => parseEnv({ ...base, EMAIL_DRIVER: driver })).toThrow("EMAIL_DRIVER");
+  });
+});

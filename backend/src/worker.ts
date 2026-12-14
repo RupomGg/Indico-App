@@ -1,4 +1,4 @@
-import { publicClient } from "./lib/viem.js";
+import { publicClient, verifyNetwork } from "./lib/viem.js";
 import { prisma } from "./lib/prisma.js";
 import { env } from "./config/env.js";
 import { IndexerService } from "./modules/indexer/indexer.service.js";
@@ -10,7 +10,7 @@ let isRunning = true;
 export async function runIndexerLoop() {
   console.log("⚙️  [Worker] Starting Indico Background Event Indexer & Keeper...");
   console.log(`📡 [Worker] Monitoring IndicoLedger contract at ${env.INDICO_LEDGER_ADDRESS}`);
-  console.log(`⛓️  [Worker] Connected to RPC: ${env.RPC_URL} (Chain ID: ${env.CHAIN_ID})`);
+  await verifyNetwork();
 
   while (isRunning) {
     let caughtUp = true;
@@ -81,5 +81,8 @@ process.on("SIGTERM", () => {
 // Run directly when executed as standalone script (npm run worker)
 const isDirectEntry = process.argv[1]?.replace(/\\/g, "/").endsWith("worker.ts") || process.argv[1]?.replace(/\\/g, "/").endsWith("worker.js");
 if (isDirectEntry) {
-  runIndexerLoop();
+  runIndexerLoop().catch((err) => {
+    console.error("❌ [Worker] Not started:", err?.message || err);
+    process.exit(1);
+  });
 }

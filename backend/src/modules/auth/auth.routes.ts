@@ -12,6 +12,10 @@ import {
   ResetPasswordConfirmSchema,
 } from "./auth.schemas.js";
 import { authenticate } from "../../middleware/auth.js";
+import { BadRequestError } from "../../lib/errors.js";
+import { PAGE_HEADERS, verifiedPage, verifyFailedPage, resetFormPage } from "./auth.pages.js";
+
+const TokenParamsSchema = z.object({ token: z.string().min(1).max(256) });
 
 const MessageResponseSchema = z.object({
   success: z.literal(true),
@@ -63,6 +67,47 @@ export async function authRoutes(app: FastifyInstance) {
     },
     async (request) => {
       const result = await AuthService.verifyEmail(request.body.token);
+      return { success: true as const, data: result };
+    }
+  );
+
+  // GET /verify-email/:token: the link in the verification email (A4)
+  typedApp.get(
+    "/verify-email/:token",
+    {
+      schema: {
+        tags: ["Auth"],
+        summary: "Verification link opened from the email; answers an HTML page (U-01)",
+        params: TokenParamsSchema,
+      },
+    },
+    async (request, reply) => {
+      reply.headers(PAGE_HEADERS);
+      try {
+        await AuthService.verifyEmail(request.params.token);
+      } catch (err) {
+        if (err instanceof BadRequestError) return reply.status(400).send(verifyFailedPage());
+        throw err;
+      }
+      return reply.status(200).send(verifiedPage());
+    }
+  );
+
+  // POST /resend-verification (A4)
+  typedApp.post(
+    "/resend-verification",
+    {
+      schema: {
+        tags: ["Auth"],
+        summary: "Send a new verification link; same answer for any email (U-01)",
+        body: ResetPasswordRequestSchema,
+        response: {
+          200: MessageResponseSchema,
+        },
+      },
+    },
+    async (request) => {
+      const result = await AuthService.resendVerification(request.body.email);
       return { success: true as const, data: result };
     }
   );
@@ -157,6 +202,21 @@ export async function authRoutes(app: FastifyInstance) {
     async (request) => {
       const result = await AuthService.requestPasswordReset(request.body.email);
       return { success: true as const, data: result };
+    }
+  );
+
+  // GET /reset-password/:token: the link in the reset email, a form that posts to /confirm (A4)
+  typedApp.get(
+    "/reset-password/:token",
+    {
+      schema: {
+        tags: ["Auth"],
+        summary: "Password reset link opened from the email; answers an HTML form (U-03)",
+        params: TokenParamsSchema,
+      },
+    },
+    async (_request, reply) => {
+      return reply.status(200).headers(PAGE_HEADERS).send(resetFormPage());
     }
   );
 
