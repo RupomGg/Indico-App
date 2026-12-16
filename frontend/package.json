@@ -10,7 +10,7 @@
   },
   "devDependencies": {
     "typescript": "~6.0.3",
-    "vite": "^8.3.4"
+    "vite": "^8.3.7"
   },
   "dependencies": {
     "viem": "^2.57.7"
